@@ -149,14 +149,14 @@ def minMax(board, depth, maximizing_player, player_color, bot_color, game_over):
         best_eval = float("-inf")
         for move in validMoves(board,player_color):
             board_copy, game_over = HypotheticalMove(*move, board)
-            result = minMax(board,depth-1, False,opponent_color,bot_color,game_over)
+            result = minMax(board_copy,depth-1, False,opponent_color,bot_color,game_over)
             best_eval = max(result,best_eval)
         return best_eval
     else:
         worst_eval = float("inf")
         for move in validMoves(board, player_color):
             board_copy, game_over = HypotheticalMove(*move, board)
-            result = minMax(board, depth - 1, True, opponent_color, bot_color, game_over)
+            result = minMax(board_copy, depth - 1, True, opponent_color, bot_color, game_over)
             worst_eval = min(result, worst_eval)
         return worst_eval
 
@@ -237,7 +237,7 @@ def alphaBeta(board, depth, maximizing_player, player_color, bot_color, game_ove
     if maximizing_player:
         for move in possible_moves:
             board_copy, game_over = HypotheticalMove(*move, board)
-            result = alphaBeta(board,depth-1, False,opponent_color,bot_color,game_over,alpha,beta)
+            result = alphaBeta(board_copy,depth-1, False,opponent_color,bot_color,game_over,alpha,beta)
             alpha = max(result,alpha)
             if beta <= alpha:
                 break
@@ -245,7 +245,7 @@ def alphaBeta(board, depth, maximizing_player, player_color, bot_color, game_ove
     else:
         for move in possible_moves:
             board_copy, game_over = HypotheticalMove(*move, board)
-            result = alphaBeta(board, depth - 1, True, opponent_color, bot_color, game_over,alpha,beta)
+            result = alphaBeta(board_copy, depth - 1, True, opponent_color, bot_color, game_over,alpha,beta)
             beta = min(result,beta)
             if beta <= alpha:
                 break
