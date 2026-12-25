@@ -1,4 +1,3 @@
-import copy
 import random
 
 from Pieces import *
@@ -21,57 +20,97 @@ BlackQueen = Piece(piece_name=Names.QUEEN, piece_color=Color.BLACK,piece_value=8
 WhiteQueen = Piece(piece_name=Names.QUEEN, piece_color=Color.WHITE,piece_value=8)
 
 
+PIECES = {str(piece): piece for piece in (
+    WhitePawn, WhiteBishop, WhiteRook, WhiteKing, WhiteQueen,
+    BlackPawn, BlackBishop, BlackRook, BlackKing, BlackQueen,
+)}
+STARTING_FEN = "rbqkbr/pppppp/6/6/PPPPPP/RBQKBR w 0 1"
+QUIET_LIMIT = 50
+
+
 def ReadFEN(FEN_string: str):
-    """
-    Reads a given string FEN_string that contains FEN notation for SimpleChess.
-    """
-
-    # Parse FEN_string.  Assumes a properly formatted string.
-    # TODO: Validate the string
-    positions, current_player, halfturns, fullturns = FEN_string.split(" ")
-
+    """Read the four-field SimpleChess FEN, validating its dimensions and clocks."""
+    fields = FEN_string.split()
+    if len(fields) != 4:
+        raise ValueError("Expected four FEN fields: board, turn, quiet plies, fullmove.")
+    positions, turn, half, full = fields
     rows = positions.split("/")
+    if len(rows) != 6:
+        raise ValueError("FEN must contain six ranks.")
+    board = []
+    for rank in reversed(rows):
+        row = []
+        for char in rank:
+            if char in "123456":
+                row.extend([EmptySquare] * int(char))
+            elif char in PIECES:
+                row.append(PIECES[char])
+            else:
+                raise ValueError(f"Invalid FEN piece or empty-square count: {char!r}")
+        if len(row) != 6:
+            raise ValueError("Each FEN rank must contain six squares.")
+        board.append(row)
+    if turn not in ("w", "b"):
+        raise ValueError("Side to move must be w or b.")
+    if not half.isascii() or not full.isascii() or not half.isdecimal() or not full.isdecimal():
+        raise ValueError("Clocks must be non-negative integers.")
+    half, full = int(half), int(full)
+    if full < 1:
+        raise ValueError("Fullmove must be at least 1.")
+    # A captured king can be absent in an exported final position.
+    kings = [str(piece) for row in board for piece in row]
+    if kings.count("K") > 1 or kings.count("k") > 1 or not ("K" in kings or "k" in kings):
+        raise ValueError("FEN must have at most one king of each color and at least one king.")
+    return board, Color.WHITE if turn == "w" else Color.BLACK, half, full
 
-    new_board = [[], [], [], [], [], []]
 
-    # Populate the new board
-    for r in range(len(rows)):
-        r_prime = len(rows) - 1 - r
-        for c in rows[r]:
-            if c.isnumeric():
-                for i in range(int(c)):
-                    new_board[r_prime].append(EmptySquare)
-            elif c == 'p':
-                new_board[r_prime].append(BlackPawn)
-            elif c == 'b':
-                new_board[r_prime].append(BlackBishop)
-            elif c == 'r':
-                new_board[r_prime].append(BlackRook)
-            elif c == 'k':
-                new_board[r_prime].append(BlackKing)
-            elif c == 'q':
-                new_board[r_prime].append(BlackQueen)
-            elif c == 'P':
-                new_board[r_prime].append(WhitePawn)
-            elif c == 'B':
-                new_board[r_prime].append(WhiteBishop)
-            elif c == 'R':
-                new_board[r_prime].append(WhiteRook)
-            elif c == 'K':
-                new_board[r_prime].append(WhiteKing)
-            elif c == 'Q':
-                new_board[r_prime].append(WhiteQueen)
+def WriteFEN(board, player, half, full):
+    ranks = []
+    for row in reversed(board):
+        rank = ""
+        empty = 0
+        for piece in row:
+            if piece.piece_name == Names.EMPTY:
+                empty += 1
+            else:
+                if empty:
+                    rank += str(empty)
+                    empty = 0
+                rank += str(piece)
+        if empty:
+            rank += str(empty)
+        ranks.append(rank)
+    return f"{'/'.join(ranks)} {'w' if player == Color.WHITE else 'b'} {half} {full}"
 
-    # Set current player
-    if current_player == 'w':
-        player = Color.WHITE
-    elif current_player == 'b':
-        player = Color.BLACK
-    else:
-        player = Color.NONE
 
-    # Return relevant game information
-    return new_board, player, int(halfturns), int(fullturns)
+def parse_square(square):
+    square = square.strip().lower()
+    if len(square) != 2 or square[0] not in "abcdef" or square[1] not in "123456":
+        raise ValueError("Enter a square from a1 to f6.")
+    return int(square[1]) - 1, "abcdef".index(square[0])
+
+
+def square_name(row, col):
+    return f"{'abcdef'[col]}{row + 1}"
+
+
+def parse_move(text):
+    text = text.strip().lower().replace("-", "").replace(" ", "")
+    if len(text) != 4:
+        raise ValueError("Enter a move like a2a3 or a2-a3.")
+    return (*parse_square(text[:2]), *parse_square(text[2:]))
+
+
+def move_name(move):
+    return square_name(*move[:2]) + square_name(*move[2:])
+
+
+def other_color(color):
+    return Color.BLACK if color == Color.WHITE else Color.WHITE
+
+
+def color_name(color):
+    return color.name.title()
 
 
 # Function to display the board and its pieces
@@ -234,27 +273,26 @@ def isValidMove(piece_row, piece_col, dest_row, dest_col, board):
     return False
 
 
-def validMoves(board, player_color):
-    """
-    Get a list of valid moves for a given board and player.
-    :param board:
-    :param player_color:
-    :return:
-    """
-
-    valid_moves = []
-    for piece_row in range(len(board)):
-        for piece_col in range(len(board[piece_row])):
+def iter_moves(board, player_color):
+    """Yield legal moves in stable board order, without consuming random state."""
+    for piece_row in range(6):
+        for piece_col in range(6):
             if board[piece_row][piece_col].piece_color == player_color:
-                for dest_row in range(len(board)):
-                    for dest_col in range(len(board[dest_row])):
+                for dest_row in range(6):
+                    for dest_col in range(6):
                         if isValidMove(piece_row, piece_col, dest_row, dest_col, board):
-                            valid_moves.append([piece_row,piece_col,dest_row,dest_col])
+                            yield [piece_row, piece_col, dest_row, dest_col]
 
-    # Shuffle the list of moves.  This is used to give the bot some randomness.  Could be implemented elsewhere.
-    random.shuffle(valid_moves)
 
-    return valid_moves
+def has_legal_move(board, player_color):
+    return next(iter_moves(board, player_color), None) is not None
+
+
+def validMoves(board, player_color, shuffle=True):
+    moves = list(iter_moves(board, player_color))
+    if shuffle:
+        random.shuffle(moves)
+    return moves
 
 
 def Move(piece_row, piece_col, dest_row, dest_col, board):
@@ -278,7 +316,7 @@ def Move(piece_row, piece_col, dest_row, dest_col, board):
 
     # If we're capturing a king, then the game is over.
     if target_piece.piece_name == Names.KING:
-        return True, True
+        game_over = True
 
     # Check if a pawn move or capture has been done.  Necessary for 50 move rule.
     if selected_piece.piece_name == Names.PAWN or (
@@ -301,111 +339,29 @@ def Move(piece_row, piece_col, dest_row, dest_col, board):
 
 
 def make_move(current_board, player):
-    game_over = False
-    # Loop until player makes a valid move
-    player_has_moved = False
-
-    while not player_has_moved:
-        # Select piece to move
-        valid_selection = False
-        while not valid_selection:
-            square = input(f"Pick a square with a {player} piece on it (example a4):")
-            try:
-                r_piece = int(square[1]) - 1
-                col = square[0]
-                if col == 'a':
-                    c_piece = 0
-                elif col == 'b':
-                    c_piece = 1
-                elif col == 'c':
-                    c_piece = 2
-                elif col == 'd':
-                    c_piece = 3
-                elif col == 'e':
-                    c_piece = 4
-                elif col == 'f':
-                    c_piece = 5
-                else:
-                    c_piece = -1
-
-                if current_board[r_piece][c_piece].piece_color != player:
-                    pass
-                else:
-                    valid_selection = True
-            except IndexError:
-                pass
-
-        # Select where to move the selected piece
-        valid_selection = False
-        while not valid_selection:
-            square = input(
-                f"Pick a square to move the {current_board[r_piece][c_piece]} (enter 'skip' if wrong piece was selected):")
-
-            # If player makes a mistake they can restart the selection process
-            if square.lower() == 'skip':
-                valid_selection = True
-                break
-
-            try:
-                r_dest = int(square[1]) - 1
-                col = square[0]
-                if col == 'a':
-                    c_dest = 0
-                elif col == 'b':
-                    c_dest = 1
-                elif col == 'c':
-                    c_dest = 2
-                elif col == 'd':
-                    c_dest = 3
-                elif col == 'e':
-                    c_dest = 4
-                elif col == 'f':
-                    c_dest = 5
-                else:
-                    c_dest = -1
-
-                # If move is valid, then make the move
-                if isValidMove(r_piece, c_piece, r_dest, c_dest, current_board):
-                    pawn_or_capture, game_over = Move(r_piece, c_piece, r_dest, c_dest, current_board)
-                    valid_selection = True
-                    player_has_moved = True
-
-            except IndexError:
-                pass
-    return pawn_or_capture, game_over
+    """Legacy two-prompt API with safe input and useful errors."""
+    while True:
+        try:
+            first = input(f"Select a {color_name(player)} piece: ")
+            if len(first.strip().replace("-", "").replace(" ", "")) == 4:
+                move = parse_move(first)
+            else:
+                source = parse_square(first)
+                if current_board[source[0]][source[1]].piece_color != player:
+                    raise ValueError("Select one of your own pieces.")
+                target = input("Target square (skip to reselect): ")
+                if target.strip().lower() == "skip":
+                    continue
+                move = (*source, *parse_square(target))
+            if current_board[move[0]][move[1]].piece_color != player or not isValidMove(*move, current_board):
+                raise ValueError("Illegal move.")
+            return Move(*move, current_board)
+        except ValueError as exc:
+            print(exc)
 
 
 def HypotheticalMove(piece_row, piece_col, dest_row, dest_col, board):
-    """
-    Moves piece located at rp,cp to rd,cd.  Use isValidMove to ensure move is legal
-    :param piece_row:
-    :param piece_col:
-    :param dest_row:
-    :param dest_col:
-    :param board:
-    :return: Returns True if there was a pawn move or a capture.
-    """
-    game_over = False
-    new_board = copy.deepcopy(board)
-
-    selected_piece = new_board[piece_row][piece_col]
-    target_piece = new_board[dest_row][dest_col]
-
-    if target_piece.piece_name == Names.KING:
-        new_board[dest_row][dest_col] = selected_piece
-        new_board[piece_row][piece_col] = EmptySquare
-        return new_board, True
-
-    # Update the new board
-    new_board[dest_row][dest_col] = selected_piece
-    new_board[piece_row][piece_col] = EmptySquare
-
-    if selected_piece.piece_name == Names.PAWN:
-        if selected_piece.piece_color == Color.WHITE and dest_row == 5:
-            new_board[dest_row][dest_col] = WhiteQueen
-        elif selected_piece.piece_color == Color.BLACK and dest_row == 0:
-            new_board[dest_row][dest_col] = BlackQueen
-
+    """Return an independent board after a move; piece prototypes are never mutated."""
+    new_board = [row[:] for row in board]
+    _, game_over = Move(piece_row, piece_col, dest_row, dest_col, new_board)
     return new_board, game_over
-
-

@@ -1,50 +1,15 @@
 import random
-import copy
-import math
 
 from GameMechanics import *
 
 
 def randomMove(board, bot_color):
-    selected_move = random.choice(validMoves(board, bot_color))
-    piece_row, piece_col, dest_row, dest_col = selected_move
-    piece_row_convert = piece_row + 1
-    dest_row_convert = dest_row + 1
-
-    if piece_col == 0:
-        piece_col_convert = 'a'
-    elif piece_col == 1:
-        piece_col_convert = 'b'
-    elif piece_col == 2:
-        piece_col_convert = 'c'
-    elif piece_col == 3:
-        piece_col_convert = 'd'
-    elif piece_col == 4:
-        piece_col_convert = 'e'
-    elif piece_col == 5:
-        piece_col_convert = 'f'
-    else:
-        piece_row_convert = '?'
-
-    if dest_col == 0:
-        dest_col_convert = 'a'
-    elif dest_col == 1:
-        dest_col_convert = 'b'
-    elif dest_col == 2:
-        dest_col_convert = 'c'
-    elif dest_col == 3:
-        dest_col_convert = 'd'
-    elif dest_col == 4:
-        dest_col_convert = 'e'
-    elif dest_col == 5:
-        dest_col_convert = 'f'
-    else:
-        dest_col_convert = '?'
-
-    print(
-        f"{bot_color} moves {board[piece_row][piece_col].piece_name} from {piece_col_convert}{piece_row_convert} to {dest_col_convert}{dest_row_convert}.")
-    if isValidMove(*selected_move, board):
-        return Move(*selected_move, board)
+    moves = validMoves(board, bot_color)
+    if not moves:
+        raise ValueError("No legal moves.")
+    move = random.choice(moves)
+    print(f"{color_name(bot_color)} plays {move_name(move)}.")
+    return Move(*move, board)
 
 
 def simpleBoardValue(board, player_color):
@@ -139,182 +104,93 @@ def boardValue(board, player_color):
     return value
 
 
-def minMax(board, depth, maximizing_player, player_color, bot_color, game_over):
-    if depth == 0 or game_over:
-        return simpleBoardValue(board, bot_color)
-
-    opponent_color = Color.BLACK if player_color == Color.WHITE else Color.WHITE
-
-    if maximizing_player:
-        best_eval = float("-inf")
-        for move in validMoves(board,player_color):
-            board_copy, game_over = HypotheticalMove(*move, board)
-            result = minMax(board_copy,depth-1, False,opponent_color,bot_color,game_over)
-            best_eval = max(result,best_eval)
-        return best_eval
-    else:
-        worst_eval = float("inf")
-        for move in validMoves(board, player_color):
-            board_copy, game_over = HypotheticalMove(*move, board)
-            result = minMax(board_copy, depth - 1, True, opponent_color, bot_color, game_over)
-            worst_eval = min(result, worst_eval)
-        return worst_eval
+def _next_half(board, move, half):
+    r, c, dr, dc = move
+    if board[r][c].piece_name == Names.PAWN or board[dr][dc].piece_name != Names.EMPTY:
+        return 0
+    return half + 1
 
 
-def find_best_min_max_move(board, max_depth, bot_color):
-    best_eval = float("-inf")
+def _search(board, depth, maximizing, player, bot, game_over, half, alpha, beta, prune):
+    if game_over:
+        return simpleBoardValue(board, bot)
+    if half >= QUIET_LIMIT:
+        return 0
+    if depth <= 0:
+        return simpleBoardValue(board, bot) if has_legal_move(board, player) else 0
+    moves = validMoves(board, player)
+    if not moves:
+        return 0
+    # Search captures first, keeping random tie ordering within each group.
+    if prune:
+        moves.sort(key=lambda m: board[m[2]][m[3]].piece_value, reverse=True)
+    best = float("-inf") if maximizing else float("inf")
+    opponent = other_color(player)
+    for move in moves:
+        child, ended = HypotheticalMove(*move, board)
+        value = _search(child, depth - 1, not maximizing, opponent, bot,
+                        ended, _next_half(board, move, half), alpha, beta, prune)
+        if maximizing:
+            best = max(best, value)
+            alpha = max(alpha, best)
+        else:
+            best = min(best, value)
+            beta = min(beta, best)
+        if prune and beta <= alpha:
+            break
+    return best
+
+
+def minMax(board, depth, maximizing_player, player_color, bot_color, game_over, half=0):
+    return _search(board, depth, maximizing_player, player_color, bot_color,
+                   game_over, half, float("-inf"), float("inf"), False)
+
+
+def alphaBeta(board, depth, maximizing_player, player_color, bot_color, game_over,
+              alpha=float("-inf"), beta=float("inf"), half=0):
+    return _search(board, depth, maximizing_player, player_color, bot_color,
+                   game_over, half, alpha, beta, True)
+
+
+def _find_best(board, max_depth, bot_color, half, prune):
+    if max_depth < 0:
+        raise ValueError("Depth cannot be negative.")
     possible_moves = validMoves(board, bot_color)
-    best_move = possible_moves[0]
-    opponent_color = Color.BLACK if bot_color == Color.WHITE else Color.WHITE
-
+    if not possible_moves or half >= QUIET_LIMIT:
+        return None, 0
+    if prune:
+        possible_moves.sort(key=lambda m: board[m[2]][m[3]].piece_value, reverse=True)
+    best_move, best_eval = None, float("-inf")
     for move in possible_moves:
-        #Assume we move
-        board_copy, game_over = HypotheticalMove(*move, board)
-        result = minMax(board_copy,max_depth,False, opponent_color, bot_color, game_over)
-        if result > best_eval:
-            best_eval = result
-            best_move = move
-
+        child, ended = HypotheticalMove(*move, board)
+        value = _search(child, max_depth, False, other_color(bot_color), bot_color,
+                        ended, _next_half(board, move, half),
+                        best_eval if prune else float("-inf"), float("inf"), prune)
+        if value > best_eval:
+            best_eval, best_move = value, move
     return best_move, best_eval
 
 
-def minMaxMove(board, bot_color, depth, suppress_messages = False):
-    selected_move, value = find_best_min_max_move(board, depth, bot_color)
+def find_best_min_max_move(board, max_depth, bot_color, half=0):
+    return _find_best(board, max_depth, bot_color, half, False)
 
-    piece_row, piece_col, dest_row, dest_col = selected_move
-    piece_row_convert = piece_row + 1
-    dest_row_convert = dest_row + 1
 
-    if piece_col == 0:
-        piece_col_convert = 'a'
-    elif piece_col == 1:
-        piece_col_convert = 'b'
-    elif piece_col == 2:
-        piece_col_convert = 'c'
-    elif piece_col == 3:
-        piece_col_convert = 'd'
-    elif piece_col == 4:
-        piece_col_convert = 'e'
-    elif piece_col == 5:
-        piece_col_convert = 'f'
-    else:
-        piece_row_convert = '?'
+def find_best_alpha_beta_move(board, max_depth, bot_color, half=0):
+    return _find_best(board, max_depth, bot_color, half, True)
 
-    if dest_col == 0:
-        dest_col_convert = 'a'
-    elif dest_col == 1:
-        dest_col_convert = 'b'
-    elif dest_col == 2:
-        dest_col_convert = 'c'
-    elif dest_col == 3:
-        dest_col_convert = 'd'
-    elif dest_col == 4:
-        dest_col_convert = 'e'
-    elif dest_col == 5:
-        dest_col_convert = 'f'
-    else:
-        dest_col_convert = '?'
 
+def _bot_move(board, bot_color, depth, suppress_messages, half, find):
+    move, value = find(board, depth, bot_color, half)
+    if move is None:
+        raise ValueError("No legal moves or the game is drawn.")
     if not suppress_messages:
-        print(f"{bot_color} moves {board[piece_row][piece_col].piece_name} from {piece_col_convert}{piece_row_convert} to {dest_col_convert}{dest_row_convert}.")
-        print(f"{bot_color} evaluated this move to have value {value}.")
-
-    if isValidMove(*selected_move, board):
-        return Move(*selected_move, board)
-    else:
-        raise Exception('Invalid move selected', bot_color, selected_move)
+        print(f"{color_name(bot_color)} plays {move_name(move)} (evaluation {value}).")
+    return Move(*move, board)
 
 
-def alphaBeta(board, depth, maximizing_player, player_color, bot_color, game_over, alpha=float("-inf"), beta=float("inf")):
-    if depth == 0 or game_over:
-        return simpleBoardValue(board, bot_color)
-        #return boardValue(board,bot_color)
-
-    opponent_color = Color.BLACK if player_color == Color.WHITE else Color.WHITE
-    possible_moves = validMoves(board, player_color)
-    random.shuffle(possible_moves)
-
-    if maximizing_player:
-        for move in possible_moves:
-            board_copy, game_over = HypotheticalMove(*move, board)
-            result = alphaBeta(board_copy,depth-1, False,opponent_color,bot_color,game_over,alpha,beta)
-            alpha = max(result,alpha)
-            if beta <= alpha:
-                break
-        return alpha
-    else:
-        for move in possible_moves:
-            board_copy, game_over = HypotheticalMove(*move, board)
-            result = alphaBeta(board_copy, depth - 1, True, opponent_color, bot_color, game_over,alpha,beta)
-            beta = min(result,beta)
-            if beta <= alpha:
-                break
-        return beta
-
-def find_best_alpha_beta_move(board, max_depth, bot_color):
-    best_eval = float("-inf")
-    possible_moves = validMoves(board, bot_color)
-    random.shuffle(possible_moves)
-    best_move = possible_moves[0]
-    opponent_color = Color.BLACK if bot_color == Color.WHITE else Color.WHITE
-
-    for move in possible_moves:
-        #Assume we move
-        board_copy, game_over = HypotheticalMove(*move, board)
-        result = alphaBeta(board_copy,max_depth,False, opponent_color, bot_color, game_over)
-        if result > best_eval:
-            best_eval = result
-            best_move = move
-
-    return best_move, best_eval
+def minMaxMove(board, bot_color, depth, suppress_messages=False, half=0):
+    return _bot_move(board, bot_color, depth, suppress_messages, half, find_best_min_max_move)
 
 
-def alphaBetaMove(board, bot_color, depth, suppress_messages = False):
-    selected_move, value = find_best_alpha_beta_move(board, depth, bot_color)
-
-    piece_row, piece_col, dest_row, dest_col = selected_move
-    piece_row_convert = piece_row + 1
-    dest_row_convert = dest_row + 1
-
-    if piece_col == 0:
-        piece_col_convert = 'a'
-    elif piece_col == 1:
-        piece_col_convert = 'b'
-    elif piece_col == 2:
-        piece_col_convert = 'c'
-    elif piece_col == 3:
-        piece_col_convert = 'd'
-    elif piece_col == 4:
-        piece_col_convert = 'e'
-    elif piece_col == 5:
-        piece_col_convert = 'f'
-    else:
-        piece_row_convert = '?'
-
-    if dest_col == 0:
-        dest_col_convert = 'a'
-    elif dest_col == 1:
-        dest_col_convert = 'b'
-    elif dest_col == 2:
-        dest_col_convert = 'c'
-    elif dest_col == 3:
-        dest_col_convert = 'd'
-    elif dest_col == 4:
-        dest_col_convert = 'e'
-    elif dest_col == 5:
-        dest_col_convert = 'f'
-    else:
-        dest_col_convert = '?'
-
-    if not suppress_messages:
-        print(f"{bot_color} moves {board[piece_row][piece_col].piece_name} from {piece_col_convert}{piece_row_convert} to {dest_col_convert}{dest_row_convert}.")
-        print(f"{bot_color} evaluated this move to have value {value}.")
-
-    if isValidMove(*selected_move, board):
-        return Move(*selected_move, board)
-    else:
-        raise Exception('Invalid move selected', bot_color, selected_move)
-
-
-
-
+def alphaBetaMove(board, bot_color, depth, suppress_messages=False, half=0):
+    return _bot_move(board, bot_color, depth, suppress_messages, half, find_best_alpha_beta_move)
